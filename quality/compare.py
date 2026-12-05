@@ -54,9 +54,9 @@ def compare(base, head, renames, added, accept_cycles=()):
         if tuple(c) not in base_cycles and tuple(c) not in accepted:
             i.worse.append("new module-level cycle: " + " <-> ".join(c))
     for name, violations in head["imports"]["contracts"].items():
-        was = set(base["imports"]["contracts"].get(name, []))
+        broken_before = set(base["imports"]["contracts"].get(name, []))
         for v in violations:
-            if v not in was:
+            if v not in broken_before:
                 i.worse.append(f"contract {name!r} broken: {v}")
     out.append(i)
 

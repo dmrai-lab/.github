@@ -129,7 +129,8 @@ def pack(tmp_path_factory):
              envelope=_envelope())
     path = tmp_path_factory.mktemp("rpk") / "cylinder.rpk"
     build_replay_pack(w, id="integration/cylinder", license="CC0-1.0", citation="integration smoke", out_path=str(path))
-    return dr.read_rpk(str(path))
+    # a one-cylinder smoke pack states no certificate: the reader admits it only by the opt-in (RPK.md 9.4 rule 4)
+    return dr.read_rpk(str(path), allow_uncertified=True)
 
 
 def test_the_reader_replays_the_pack_to_the_closed_form_along_its_axis(pack):

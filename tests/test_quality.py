@@ -3,6 +3,7 @@ one planted change, measured by ``python -m quality pr`` against the base. Each 
 of enforcement and only reports (exit 0, ``would fail``) before it. ruff and mypy must be installed at their pinned
 versions (``python -m quality tools``): the tests measure with the real tools, as the workflow does."""
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -66,6 +67,11 @@ def repo(tmp_path):
     return r
 
 
+# The quality commands read the CI's GITHUB_* variables (the repository's name, the event): the tests run them sealed
+# from the environment they happen to run in, so a run on a hosted runner measures exactly what a local run does.
+SEALED = {k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")}
+
+
 def plant(repo, files, remove=()):
     write(repo, files)
     for name in remove:
@@ -77,7 +83,7 @@ def plant(repo, files, remove=()):
 def run(repo, today, *extra):
     out = repo.parent / "quality.json"
     r = subprocess.run([sys.executable, "-m", "quality", "pr", str(repo), "--base", "main", "--out", str(out),
-                        "--today", today, "--summary", "", *extra], cwd=ROOT, capture_output=True, text=True)
+                        "--today", today, "--summary", "", *extra], cwd=ROOT, capture_output=True, text=True, env=SEALED)
     assert r.returncode in (0, 1), r.stderr
     return r.returncode, r.stdout, json.loads(out.read_text())
 
@@ -199,7 +205,7 @@ def coverage_run(tmp_path, percent, today, floor=70):
     (tmp_path / ".quality.toml").write_text(f"coverage_floor = {floor}\n")
     (tmp_path / "coverage.json").write_text(json.dumps({"totals": {"percent_covered": percent}}))
     return subprocess.run([sys.executable, "-m", "quality", "coverage", str(tmp_path / "coverage.json"), "--root",
-                           str(tmp_path), "--today", today, "--summary", ""], cwd=ROOT, capture_output=True, text=True)
+                           str(tmp_path), "--today", today, "--summary", ""], cwd=ROOT, capture_output=True, text=True, env=SEALED)
 
 
 def test_coverage_below_the_floor_fails(tmp_path):
@@ -225,7 +231,7 @@ def test_a_later_enforce_from_postpones_and_an_earlier_one_is_refused(repo):
     assert code == 0 and "would fail: ruff" in out
     plant(repo, {".quality.toml": 'enforce_from = "2026-12-01"\n' + CONFIG})
     r = subprocess.run([sys.executable, "-m", "quality", "pr", str(repo), "--base", "main", "--out",
-                        str(repo.parent / "q.json"), "--summary", ""], cwd=ROOT, capture_output=True, text=True)
+                        str(repo.parent / "q.json"), "--summary", ""], cwd=ROOT, capture_output=True, text=True, env=SEALED)
     assert r.returncode == 2 and "before the shared 2026-12-12" in r.stderr
 
 
@@ -233,5 +239,5 @@ def test_digest_prints_the_summary_line(repo):
     plant(repo, {"README.md": "x\n"})
     run(repo, AFTER)
     r = subprocess.run([sys.executable, "-m", "quality", "digest", str(repo.parent / "quality.json")], cwd=ROOT,
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, env=SEALED)
     assert r.returncode == 0 and r.stdout.startswith("repo: gate 1 (+0), mypy 0 (+0), module cycles 0 (+0)")

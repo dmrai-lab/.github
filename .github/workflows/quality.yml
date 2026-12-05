@@ -1,0 +1,67 @@
+name: Quality
+
+# The quality floor of this repository's `quality/` package, called by a repository on a pull request and a push:
+#   jobs:
+#     quality:
+#       uses: dmrai-lab/.github/.github/workflows/quality.yml@main
+#       with: {runner: '["self-hosted", "linux"]'}       # optional; a public repository keeps the hosted default
+# One job: the pull request's tree and its merge base are measured with the same pinned ruff and mypy (`python -m
+# quality tools`), and the job fails only when the tree is worse (quality/compare.py). Before quality.ENFORCE_FROM it
+# reports what would fail and passes. It writes `quality.json` (an artifact) and one summary line for the weekly digest.
+# The repository's `.quality.toml` holds its packages, import contracts and coverage floor. Coverage is checked in the
+# repository's own test job by the action `.github/actions/coverage` of this repository (no second test run).
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: "The ref of dmrai-lab/.github whose quality/ package is run"
+        type: string
+        default: main
+      runner:
+        description: "JSON for the job's runner: a label, a list of labels, or an object with group and labels"
+        type: string
+        default: '"ubuntu-latest"'
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    runs-on: ${{ fromJSON(inputs.runner) }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0                   # the merge base is measured too
+      - uses: actions/checkout@v4
+        with:
+          repository: dmrai-lab/.github
+          ref: ${{ inputs.ref }}
+          path: .quality-src
+          sparse-checkout: quality
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: The pinned measuring tools
+        run: python -m pip install --quiet --disable-pip-version-check $(PYTHONPATH=.quality-src python -m quality tools)
+      - name: Head against the merge base
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # a pull request: its base branch's commit; a push: the commit before it; a first push: the parent
+          base="$PR_BASE"
+          if [ -z "$base" ]; then base="$BEFORE"; fi
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            base="$(git rev-parse HEAD~1 2>/dev/null || git rev-parse HEAD)"
+          fi
+          PYTHONPATH=.quality-src python -m quality pr . --base "$base" --out "$RUNNER_TEMP/quality.json"
+      - name: quality.json
+        if: ${{ !cancelled() }}
+        continue-on-error: true            # a failed upload never fails the job
+        uses: actions/upload-artifact@v4
+        with:
+          name: quality
+          path: ${{ runner.temp }}/quality.json
+          if-no-files-found: warn
+          retention-days: 90

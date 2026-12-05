@@ -1,6 +1,6 @@
 # .github
 
-Shared CI for the public dmrai-lab repositories, written once and called by each of them: the static guards, and the integration check of the five packages. Both run on free GitHub runners; there is no schedule and no paid compute.
+Shared CI for the public dmrai-lab repositories, written once and called by each of them: the static guards, the quality floor, and the integration check of the five packages. All three run on free GitHub runners by default; there is no schedule and no paid compute.
 
 The static guards are the package `guards/` (stdlib-only Python, nothing to install) and run in seconds. The integration check is described [below](#the-integration-check).
 
@@ -41,6 +41,49 @@ path/to/module.py:3fa91c07d2 pre-existing, tracked in dmrai-lab/<repo>#<issue>
 ```
 
 The token after the colon is printed with every finding (`[allow: path:hash]`); it hashes the guard name and the line's text with whitespace collapsed, so an entry survives the line moving and lapses when the line changes. The reason is required. `python -m guards <check> <root> --record "<reason>"` appends every current finding (the one-time baseline of a repository). Lines starting with `#` are comments.
+
+## The quality floor
+
+`quality.yml` holds a pull request to the numbers of its merge base: it may not make them worse. One job measures the
+pull request's tree and its merge base with the same pinned ruff and mypy (`python -m quality tools`), so a tool
+upgrade moves both sides alike, and there is no baseline file to keep: once main is better, every later pull request is
+held to the better number. The package is `quality/` (standard library only).
+
+| check | worse, and failing, when |
+|---|---|
+| ruff, the gate rules (`F`, `E9`, `PLE`, `B006 B017 B018 B023 B904`, `BLE001`; `F811`/`F401` not counted in tests) | a file gains a finding of a rule; a new file starts at zero; a fix in one file buys no room in another |
+| mypy `--check-untyped-defs` on the packages (third-party imports not followed, nothing to install) | the total grows, or a new file has an error |
+| module-level import cycles | a cycle the base does not have, unless `[accept] cycles` lists it |
+| import contracts of `.quality.toml` (`forbidden`: at any depth; `third-party`, `layers`: module level) | a violation the base does not have |
+| duplicated lines (runs of 8 statement lines), bare numbers in comparisons (`PLR2004`, package code) | reported, never failing |
+| coverage of the repository's own test run (`.github/actions/coverage`) | the total is below `coverage_floor` |
+
+Until `quality.ENFORCE_FROM` (2026-12-12) every worse case prints `would fail` and the job passes. The job writes
+`quality.json` (artifact `quality`: both measurements' totals, the findings, the head's detail) and one summary line,
+the line the weekly digest takes (`python -m quality digest quality.json`). About one runner-minute: installing the
+two tools takes about 10 s, measuring a package of 10,000 lines twice a few seconds.
+
+```yaml
+# .github/workflows/quality.yml of a repository
+name: Quality
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+jobs:
+  quality:
+    uses: dmrai-lab/.github/.github/workflows/quality.yml@main
+```
+
+```yaml
+# in the repository's test job, on one Python (3.11 or newer): the existing run writes coverage.json
+      - run: pytest --cov=<package> --cov-branch --cov-report=json:coverage.json ...
+      - uses: dmrai-lab/.github/.github/actions/coverage@main
+```
+
+`.quality.toml` at the repository root names the packages, the coverage floor, the core modules of the nightly mutation
+run and the import contracts; `quality/config.py` describes every key. Locally: `python -m quality pr <root> --base main`
+from the directory that holds `quality/`.
 
 ## The integration check
 

@@ -1,0 +1,18 @@
+name: Coverage floor
+description: >-
+  The total of the coverage.json the repository's own test run wrote, against the coverage_floor of its .quality.toml
+  (python -m quality coverage). Python 3.11 or newer must be on the PATH (the package reads TOML with tomllib).
+inputs:
+  file:
+    description: The coverage JSON report (pytest --cov=<package> --cov-branch --cov-report=json:coverage.json)
+    default: coverage.json
+runs:
+  using: composite
+  steps:
+    - name: Coverage against the floor
+      shell: bash
+      env:
+        FILE: ${{ inputs.file }}
+      # the action's directory is .github/actions/coverage of this repository's checkout at the ref the caller named,
+      # so the quality/ package three levels up is the one of that same ref
+      run: PYTHONPATH="$GITHUB_ACTION_PATH/../../.." python -m quality coverage "$FILE" --root .

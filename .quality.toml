@@ -1,0 +1,14 @@
+# The quality floor of this repository (quality/config.py describes every key).
+package = ["guards", "quality"]
+
+[[contract]]
+name = "guards: standard library only"
+kind = "third-party"
+from = "guards"
+allowed = []
+
+[[contract]]
+name = "quality: standard library only"
+kind = "third-party"
+from = "quality"
+allowed = []

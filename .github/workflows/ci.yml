@@ -18,13 +18,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install pytest
+      - run: pip install pytest $(python -m quality tools)     # the quality tests measure with the pinned ruff and mypy
       - run: python -m pytest tests -q
   guards:
     uses: ./.github/workflows/guards.yml
     with:
-      src: guards
+      src: guards quality
       workflows: .github/workflows/ci.yml .github/workflows/integration.yml
+      ref: ${{ github.sha }}
+  quality:
+    uses: ./.github/workflows/quality.yml
+    with:
       ref: ${{ github.sha }}
   integration:
     # no calling package: the mains of all five, at this repository's workflow and smoke set

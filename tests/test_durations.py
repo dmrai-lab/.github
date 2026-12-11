@@ -1,4 +1,5 @@
 """The test-durations guard on fixture repositories: what it fails (with the invocation named) and what it passes."""
+import subprocess
 import textwrap
 
 from guards import __main__ as cli
@@ -127,6 +128,39 @@ def test_a_path_made_of_a_variable_is_judged_under_every_configuration_below_it(
     print(msg[0])
     (tmp_path / "sub/pytest.ini").write_text(f"[pytest]\naddopts = {FLAGS}\n")
     assert _reasons(tmp_path) == []
+
+
+def test_variable_paths_only_consider_tracked_pytest_configs(git_checkout):
+    root = git_checkout
+    config = "ignored/nested/pytest.ini"
+    workflow = _wf('pytest "$PATHS"')
+    _write(root, {"pytest.ini": f"[pytest]\naddopts = {FLAGS}\n",
+                  config: "[pytest]\naddopts = -q\n", **workflow})
+    subprocess.run(["git", "add", "pytest.ini", *workflow], cwd=root, check=True)
+    assert _reasons(root) == []
+
+    subprocess.run(["git", "add", "-f", config], cwd=root, check=True)
+    reason, = _reasons(root)
+    assert "no --durations" in reason
+    assert "ignored/nested" in reason
+
+
+def test_durations_only_reads_tracked_workflows_configs_and_scripts(git_checkout):
+    root = git_checkout
+    workflow = "ignored/workflow.yml"
+    config = "ignored/options.ini"
+    script = "ignored/runner.sh"
+    _write(root, {workflow: f"run: pytest -c {config}\nrun: bash {script}\n",
+                  config: f"[pytest]\naddopts = {FLAGS}\n", script: "pytest -q\n"})
+
+    assert durations.check(root, workflows=[workflow]) == []
+    subprocess.run(["git", "add", "-f", workflow], cwd=root, check=True)
+    result, = durations.check(root, workflows=[workflow])
+    assert "which the guard cannot read" in result.reason
+
+    subprocess.run(["git", "add", "-f", config, script], cwd=root, check=True)
+    result, = durations.check(root, workflows=[workflow])
+    assert f"runs {script}:1" in result.reason
 
 
 def test_scripts_in_other_spellings_and_with_the_reporter_disabled_are_judged(tmp_path):

@@ -1,7 +1,10 @@
 """Each guard on small fixtures: what it flags, what it passes, and what it prints."""
 import hashlib
 import re
+import subprocess
 import textwrap
+
+import pytest
 
 from guards import __main__ as cli
 from guards import allow, ci_coverage, hidden_defaults, history_words, private_ids
@@ -137,7 +140,8 @@ def test_only_the_vendor_finding_is_allowable_and_a_stated_entry_accepts_it(tmp_
 def test_private_ids_runs_unless_the_repository_is_exactly_private(tmp_path, monkeypatch, capsys):
     word = "zzsecretzz"
     digests = {hashlib.sha256(word.encode()).hexdigest()}
-    monkeypatch.setattr(private_ids, "check", lambda root, **kw: _REAL_PRIVATE_IDS_CHECK(root, digests=digests, patterns=[]))
+    monkeypatch.setattr(private_ids, "check",
+                        lambda root, **kw: _REAL_PRIVATE_IDS_CHECK(root, digests=digests, patterns=[], **kw))
     _write(tmp_path, {"a.txt": f"see {word} here\n"})
     assert cli.main(["private-ids", str(tmp_path)]) == 1                                   # the default is on
     for value in ("public", "internal", "", "true", "Private"):                            # only the exact word turns it off
@@ -157,3 +161,64 @@ def test_ci_coverage_findings_are_sorted_whatever_order_the_files_are_listed_in(
     for order in (sorted, lambda it: sorted(it, reverse=True)):
         monkeypatch.setattr(ci_coverage, "tracked", lambda root, _o=order: _o(real(root)))
         assert [f.path for f in ci_coverage.check(tmp_path)] == expected
+
+
+@pytest.mark.parametrize(("scanner", "path", "source", "options"), [
+    (ci_coverage, "ignored/test_sample.py", "", {}),
+    (hidden_defaults, "ignored/sample.py", "value = source or 7\n", {}),
+    (history_words, "ignored/sample.py", '"""Previously, the result was empty."""\n', {}),
+    (private_ids, "ignored/café\nnotes.txt", "a sample token\n", {"digests": {private_ids._digest("sample")}}),
+])
+def test_scanners_only_report_tracked_files(git_checkout, scanner, path, source, options):
+    root = git_checkout
+    workflow = ".github/workflows/tests.yml"
+    _write(root, {workflow: "run: pytest tests\n", path: source})
+    subprocess.run(["git", "add", workflow], cwd=root, check=True)
+    assert scanner.check(root, **options) == []
+
+    subprocess.run(["git", "add", "-f", path], cwd=root, check=True)
+    assert [finding.path for finding in scanner.check(root, **options)] == [path]
+
+
+def test_ci_coverage_uses_only_tracked_workflow_and_testpaths(git_checkout):
+    root = git_checkout
+    workflow = ".github/workflows/tests.yml"
+    test = "tests/test_sample.py"
+    _write(root, {workflow: "run: pytest other\n", test: "",
+                  "pyproject.toml": '[tool.pytest.ini_options]\ntestpaths = ["other"]\n'})
+    subprocess.run(["git", "add", test], cwd=root, check=True)
+    assert ci_coverage.check(root) == []
+    subprocess.run(["git", "add", workflow], cwd=root, check=True)
+    assert [finding.path for finding in ci_coverage.check(root)] == [test]
+    (root / workflow).write_text("run: pytest\n")
+    assert ci_coverage.check(root) == []
+    subprocess.run(["git", "add", "pyproject.toml"], cwd=root, check=True)
+    assert [finding.path for finding in ci_coverage.check(root)] == [test]
+
+
+def test_allow_list_only_applies_when_tracked(git_checkout):
+    root = git_checkout
+    source = "pkg/sample.py"
+    _write(root, {source: "value = source or 7\n"})
+    subprocess.run(["git", "add", source], cwd=root, check=True)
+    finding, = cli.run("hidden-defaults", root)
+    (root / allow.ALLOW_FILE).write_text(f"{source}:{finding.key} stated exception\n")
+    assert cli.run("hidden-defaults", root) == [finding]
+
+    subprocess.run(["git", "add", allow.ALLOW_FILE], cwd=root, check=True)
+    assert cli.run("hidden-defaults", root) == []
+
+
+def test_cli_announces_directory_walk_outside_git(tmp_path, capsys):
+    _write(tmp_path, {"pkg/sample.py": "value = source or 7\n"})
+    assert cli.main(["all", str(tmp_path)]) == 1
+    output = capsys.readouterr()
+    assert "pkg/sample.py:1: hidden-defaults:" in output.out
+    assert output.err.count("outside a Git checkout, falling back to a directory walk") == 1
+
+
+def test_git_index_error_does_not_trigger_directory_walk(git_checkout, capsys):
+    (git_checkout / ".git/index").write_bytes(b"invalid index")
+    with pytest.raises(RuntimeError, match="git ls-files failed"):
+        cli.main(["all", str(git_checkout)])
+    assert "directory walk" not in capsys.readouterr().err

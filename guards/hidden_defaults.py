@@ -38,9 +38,9 @@ def scan_source(text, path):
     return found
 
 
-def check(root, src=(), **_):
+def check(root, src=(), *, files=None, **_):
     found = []
-    for p in package_files(root, src):
+    for p in package_files(root, src, files=files):
         try:
             found += scan_source((Path(root) / p).read_text(encoding="utf-8"), p)
         except (SyntaxError, UnicodeDecodeError):

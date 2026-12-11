@@ -78,12 +78,12 @@ def _tokens(text):
             yield from parts
 
 
-def check(root, digests=None, patterns=None, users=None, **_):
+def check(root, digests=None, patterns=None, users=None, *, files=None, **_):
     user_digests = FORBIDDEN_USER_DIGESTS if users is None else users
     digests = FORBIDDEN_TOKEN_DIGESTS if digests is None else digests
     patterns = PATTERNS if patterns is None else patterns
     found = []
-    for p in tracked(root):
+    for p in tracked(root) if files is None else sorted(files):
         if p == SELF:
             continue
         try:

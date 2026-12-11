@@ -9,12 +9,12 @@ CHECKS = {"private-ids": private_ids, "ci-coverage": ci_coverage,
           "test-durations": durations, "hidden-defaults": hidden_defaults, "history-wording": history_words}
 
 
-def run(name, root, src=(), workflows=ci_coverage.DEFAULT_WORKFLOWS):
-    found = CHECKS[name].check(root, src=src, workflows=workflows)
-    left = allow.unallowed(found, root)                 # private-ids: only its vendor findings carry a key
-    if name == "private-ids":
-        return left
-    return left + ci_coverage.stale_entries(root, found) if name == "ci-coverage" else left
+def run(name, root, src=(), workflows=ci_coverage.DEFAULT_WORKFLOWS, *, files=None):
+    files = set(allow.tracked(root)) if files is None else files
+    found = CHECKS[name].check(root, src=src, workflows=workflows, files=files)
+    allowed = allow.load(root) if allow.ALLOW_FILE in files else {}
+    left = [f for f in found if (f.path, f.key) not in allowed]
+    return left + ci_coverage.stale_entries(allowed, found) if name == "ci-coverage" else left
 
 
 def main(argv=None):
@@ -31,12 +31,15 @@ def main(argv=None):
     ap.add_argument("--record", metavar="REASON", help="append every finding to .guards-allow with this reason")
     a = ap.parse_args(argv)
     failed = 0
+    files = None
     for name in (CHECKS if a.check == "all" else [a.check]):
         if name == "private-ids" and a.repo_visibility == "private":
             print("guards: private-ids: not run (the repository is private)", file=sys.stderr)
             continue
         t0 = time.perf_counter()
-        found = run(name, a.root, a.src.split(), a.workflows.split())
+        if files is None:
+            files = set(allow.tracked(a.root))
+        found = run(name, a.root, a.src.split(), a.workflows.split(), files=files)
         found = sorted(found)
         if a.record and name != "private-ids":            # never baseline a leak
             print(f"guards: {name}: recorded {allow.record(found, a.root, a.record)} entries", file=sys.stderr)

@@ -4,7 +4,9 @@ An allow-list line is ``<path>:<line-hash> <reason>``; the hash is printed with 
 means copying that token and stating why. The hash covers the guard name and the line's text with whitespace
 collapsed, so an entry survives the line moving and stops matching when the line changes."""
 import hashlib
+import os
 import subprocess
+import sys
 from pathlib import Path
 from typing import NamedTuple
 
@@ -29,19 +31,29 @@ def line_hash(check, text):
 
 
 def tracked(root):
-    """Tracked files of the repository as repo-relative POSIX paths (all files when ``root`` is not a git checkout)."""
+    """Files under ``root`` as relative POSIX paths, selected from the Git index when available."""
     root = Path(root)
-    run = subprocess.run(["git", "-C", str(root), "ls-files"], capture_output=True, text=True)
+    run = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--deduplicate"],
+                         capture_output=True, env={**os.environ, "LC_ALL": "C"})
     if run.returncode == 0:
-        return [p for p in run.stdout.splitlines() if p]
-    return [p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file() and ".git" not in p.parts]
+        return [p for p in os.fsdecode(run.stdout).split("\0") if p and (root / p).is_file()]
+    if not run.stderr.startswith(b"fatal: not a git repository ("):
+        raise RuntimeError(f"git ls-files failed for {root}: {os.fsdecode(run.stderr).strip()}")
+    print(f"guards: {root}: outside a Git checkout, falling back to a directory walk", file=sys.stderr)
+    return [p.relative_to(root).as_posix() for p in root.rglob("*")
+            if p.is_file() and ".git" not in p.relative_to(root).parts]
 
 
-def package_files(root, src=()):
+def relative_path(root, path):
+    """Normalize a path interpreted from the scan root for comparison with the file list."""
+    return Path(os.path.relpath(Path(root) / path, root))
+
+
+def package_files(root, src=(), *, files=None):
     """Tracked ``.py`` package files: those under ``src`` (files or directories), else everything outside the
     test, tool, example and documentation directories. Test files are always excluded."""
     out = []
-    for p in tracked(root):
+    for p in tracked(root) if files is None else files:
         parts = p.split("/")
         if not p.endswith(".py") or parts[-1].startswith("test_") or parts[-1] == "conftest.py":
             continue
@@ -70,11 +82,6 @@ def load(root):
             raise ValueError(f"{ALLOW_FILE}:{n}: expected '<path>:<line-hash> <reason>'")
         allowed[(path, key)] = reason.strip()
     return allowed
-
-
-def unallowed(findings, root):
-    allowed = load(root)
-    return [f for f in findings if (f.path, f.key) not in allowed]
 
 
 def record(findings, root, reason):

@@ -22,6 +22,8 @@ jobs:
 
 The guards run at the commit of the workflow file the caller pins (`@main`, a tag or a SHA). Locally: `python -m guards <check> <repo-root>` from the directory that holds `guards/`, with `<check>` one of the five names below or `all`. Exit status 1, one `file:line: check: reason` line per finding.
 
+In a Git checkout, the guards select files with `git ls-files` and read their working-tree contents. Outside a Git checkout, they announce a fallback to a directory walk.
+
 ## The guards
 
 | check | flags |
@@ -40,7 +42,7 @@ Each repository states its accepted cases in `.guards-allow` at its root, one pe
 path/to/module.py:3fa91c07d2 pre-existing, tracked in dmrai-lab/<repo>#<issue>
 ```
 
-The token after the colon is printed with every finding (`[allow: path:hash]`); it hashes the guard name and the line's text with whitespace collapsed, so an entry survives the line moving and lapses when the line changes. The reason is required. `python -m guards <check> <root> --record "<reason>"` appends every current finding (the one-time baseline of a repository). Lines starting with `#` are comments.
+The token after the colon is printed with every finding (`[allow: path:hash]`). It hashes the guard name and the line's text with whitespace collapsed, so an entry survives the line moving and lapses when the line changes. The reason is required. `python -m guards <check> <root> --record "<reason>"` appends every current finding (the one-time baseline of a repository). Add a new `.guards-allow` file to Git for the guards to apply it. Lines starting with `#` are comments.
 
 ## The quality floor
 

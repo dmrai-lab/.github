@@ -9,7 +9,7 @@ import shlex
 import tomllib
 from pathlib import Path
 
-from .allow import ALLOW_FILE, Finding, line_hash, load, tracked
+from .allow import ALLOW_FILE, Finding, line_hash, relative_path, tracked
 
 CHECK = "ci-coverage"
 DEFAULT_WORKFLOWS = (".github/workflows/tests.yml",)
@@ -49,19 +49,21 @@ def _invocations(text):
             yield paths, ignores
 
 
-def _testpaths(root):
+def _testpaths(root, files):
     f = Path(root) / "pyproject.toml"
-    if not f.exists():
+    if "pyproject.toml" not in files:
         return []
     return list(tomllib.loads(f.read_text()).get("tool", {}).get("pytest", {}).get("ini_options", {}).get("testpaths", []))
 
 
-def check(root, workflows=DEFAULT_WORKFLOWS, **_):
-    texts = [(Path(root) / w).read_text() for w in workflows if (Path(root) / w).exists()]
+def check(root, workflows=DEFAULT_WORKFLOWS, *, files=None, **_):
+    files = set(tracked(root)) if files is None else files
+    names = [relative_path(root, w).as_posix() for w in workflows]
+    texts = [(Path(root) / w).read_text() for w in names if w in files]
     if not texts:
         return []                                             # an installed copy of the tests has no workflow
-    files = [p for p in tracked(root) if p.endswith(".py") and p.rsplit("/", 1)[-1].startswith("test_")]
-    testpaths = _testpaths(root) or ["."]
+    tests = [p for p in files if p.endswith(".py") and p.rsplit("/", 1)[-1].startswith("test_")]
+    testpaths = _testpaths(root, files) or ["."]
     covered = set()
     for text in texts:
         pool = [p for p in _PATHISH.findall(text)]
@@ -69,14 +71,14 @@ def check(root, workflows=DEFAULT_WORKFLOWS, **_):
             roots = list(paths) or testpaths
             if any(r.startswith("$") for r in roots):
                 roots += pool
-            covered |= {f for f in files if any(_matches(f, r) for r in roots)
+            covered |= {f for f in tests if any(_matches(f, r) for r in roots)
                         and not any(_matches(f, ig) for ig in ignores)}
     return [Finding(CHECK, f, 1, "no CI pytest invocation collects this test file", line_hash(CHECK, f))
-            for f in sorted(files) if f not in covered]         # sorted: the listing order differs between machines
+            for f in sorted(tests) if f not in covered]         # sorted: the listing order differs between machines
 
 
-def stale_entries(root, raw):
+def stale_entries(allowed, raw):
     """Allow-list entries that state an exception for a test file CI does collect, or for a path that is not tracked."""
     uncollected = {f.path for f in raw}
     return [Finding(CHECK, ALLOW_FILE, 1, f"stale exception for {path}: CI collects it, or it is gone", "")
-            for (path, key) in sorted(load(root)) if key == line_hash(CHECK, path) and path not in uncollected]
+            for (path, key) in sorted(allowed) if key == line_hash(CHECK, path) and path not in uncollected]

@@ -17,7 +17,7 @@ import shlex
 import tomllib
 from pathlib import Path
 
-from .allow import Finding, line_hash, tracked
+from .allow import Finding, line_hash, relative_path, tracked
 
 CHECK = "test-durations"
 PYTEST_DURATIONS, PYTEST_DURATIONS_MIN, UNITTEST_DURATIONS = 25, 1.0, 25
@@ -25,6 +25,7 @@ _VALUE_OPTS = {"-m", "-k", "-p", "-c", "-o", "-n", "-W", "--maxfail", "--junitxm
                "--timeout", "--cov-report", "--cov", "--tb", "--color", "--deselect", "--confcutdir", "--basetemp",
                "--ignore", "--ignore-glob", "--override-ini", "--config-file", "--import-mode", "--log-level"}
 _COLLECT_ONLY = {"--collect-only", "--co"}
+_CONFIG_NAMES = ("pytest.ini", ".pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg")
 _ENV = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 _PYTHON = re.compile(r"python[\d.]*$")
 _LITERAL = re.compile(r"""f?"((?:[^"\\]|\\.)*)"|f?'((?:[^'\\]|\\.)*)'""")
@@ -112,13 +113,14 @@ def _addopts(f):
     return list(v) if isinstance(v, list) else shlex.split(v.replace("\n", " "))
 
 
-def _inifile(root, start):
+def _inifile(root, start, files):
     """The configuration file pytest's discovery picks from directory ``start`` upwards, or None."""
     d = start
     while True:
-        for name in ("pytest.ini", ".pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg"):
-            f = root / d / name
-            if f.is_file():
+        for name in _CONFIG_NAMES:
+            path = d / name
+            if path in files:
+                f = root / path
                 if name in ("pytest.ini", ".pytest.ini") or _addopts(f) is not None:
                     return f
         if d == Path("."):
@@ -137,7 +139,7 @@ def _option(tokens, name):
     return val
 
 
-def _pytest(root, wd, args):
+def _pytest(root, wd, args, files, directories):
     """``None`` when the invocation prints 25 slowest at 1.0 s, else the reason."""
     if any(t.startswith("--rootdir") for t in args):
         return "uses --rootdir; the guard cannot resolve the configuration that applies"
@@ -160,9 +162,11 @@ def _pytest(root, wd, args):
             unresolved = True                                   # a path made of a variable: any directory below may apply
             continue
         p = re.split(r"[*?\[]", p)[0].rstrip("/") or "."
-        q = (wd / p) if wd else Path(p)
-        if (root / q).exists():
-            ancestors.append(q if (root / q).is_dir() else q.parent)
+        q = relative_path(root, (wd or Path(".")) / p)
+        if q in directories:
+            ancestors.append(q)
+        elif q in files:
+            ancestors.append(q.parent)
     start = wd or Path(".")
     if ancestors:
         parts = [a.parts for a in ancestors]
@@ -174,40 +178,38 @@ def _pytest(root, wd, args):
         start = Path(*common) if common else Path(".")
     starts = [start]
     if unresolved:
-        starts += _config_dirs(root, start)
+        starts += _config_dirs(root, start, files)
     for s in starts:
-        reason = _judge(root, wd, args, s)
+        reason = _judge(root, wd, args, s, files, directories)
         if reason:
             return reason + (f" (for a path made of a variable: as run from {s})" if s != start else "")
     return None
 
 
-def _config_dirs(root, start):
+def _config_dirs(root, start, files):
     """The directories below ``start`` that hold a pytest configuration file."""
     found = []
-    for f in sorted((root / start).rglob("*")):
-        rel = f.relative_to(root)
-        if f.name in ("pytest.ini", ".pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg") and f.is_file() \
-                and not {".git", "node_modules"} & set(rel.parts):
-            if f.name in ("pytest.ini", ".pytest.ini") or _addopts(f) is not None:
-                found.append(rel.parent)
+    for path in sorted(p for p in files if p.name in _CONFIG_NAMES and start in p.parents):
+        if not {".git", "node_modules"} & set(path.parts):
+            if path.name in ("pytest.ini", ".pytest.ini") or _addopts(root / path) is not None:
+                found.append(path.parent)
     return [d for d in dict.fromkeys(found) if d != start]
 
 
-def _judge(root, wd, args, start):
+def _judge(root, wd, args, start, files, directories):
     """``None`` when pytest, run with ``args`` as discovered from ``start``, prints 25 slowest at 1.0 s, else the reason."""
     cfg = _option(args, "-c") or _option(args, "--config-file")
-    if wd is not None and not (root / wd).exists():
+    if wd is not None and wd not in directories:
         base = []                                               # a second checkout: no configuration of this repository
     elif cfg:
-        f = root / (wd or ".") / cfg
-        if not f.is_file():
+        path = relative_path(root, (wd or Path(".")) / cfg)
+        if path not in files:
             return f"names the configuration file {cfg}, which the guard cannot read"
-        base = _addopts(f)
+        base = _addopts(root / path)
         if base is None:
             base = []
     else:
-        f = _inifile(root, start)
+        f = _inifile(root, start, files)
         base = _addopts(f) if f else []
     override = [t.split("=", 1)[1] for t in args if t.startswith("addopts=")]
     for i, t in enumerate(args):
@@ -260,17 +262,18 @@ def _script_of(tokens):
     return tokens[0] if tokens[0].startswith("./") and tokens[0].endswith((".py", ".sh")) else None
 
 
-def _script_findings(root, wd, tokens):
+def _script_findings(root, wd, tokens, files):
     """``(script, line, reason)`` for each place a script of the command starts pytest without the flags among its
     string literals."""
     script = _script_of(tokens)
     if script is None:
         return []
-    f = root / (wd or ".") / script
-    if not f.is_file():
-        f = root / script
-    if not f.is_file():
+    path = relative_path(root, (wd or Path(".")) / script)
+    if path not in files:
+        path = relative_path(root, script)
+    if path not in files:
         return []
+    f = root / path
     text, out = f.read_text(), []
     if f.suffix == ".sh":
         for line, toks in _segments(text):
@@ -306,17 +309,19 @@ def _pytest_literals(lits):
                             f"--durations={PYTEST_DURATIONS} --durations-min={PYTEST_DURATIONS_MIN} itself")
 
 
-def check(root, workflows=(), **_):
+def check(root, workflows=(), *, files=None, **_):
     root = Path(root)
-    names = {p for p in tracked(root) if re.fullmatch(r"\.github/workflows/[^/]+\.ya?ml", p)}
-    names |= {w for w in workflows if (root / w).is_file()}
+    files = {Path(p) for p in (tracked(root) if files is None else files)}
+    directories = {d for path in files for d in path.parents}
+    names = {p.as_posix() for p in files if re.fullmatch(r"\.github/workflows/[^/]+\.ya?ml", p.as_posix())}
+    names |= {p.as_posix() for w in workflows if (p := relative_path(root, w)) in files}
     found = []
     for name in sorted(names):
         text = (root / name).read_text()
         steps = _steps(text)
         defaults = _is_defaults_wd(text)
         for line, tokens in _segments(text):
-            wd = next((Path(s[2]) for s in steps if s[0] <= line <= s[1] and s[2]), None)
+            wd = next((relative_path(root, s[2]) for s in steps if s[0] <= line <= s[1] and s[2]), None)
             inv = _invocation(tokens)
             reasons = []
             if inv:
@@ -324,11 +329,11 @@ def check(root, workflows=(), **_):
                 if defaults:
                     reasons.append("a job `defaults` working-directory applies; the guard cannot resolve it")
                 else:
-                    r = _pytest(root, wd, tokens[k:]) if kind == "pytest" else _unittest(tokens[k:])
+                    r = _pytest(root, wd, tokens[k:], files, directories) if kind == "pytest" else _unittest(tokens[k:])
                     if r:
                         reasons.append(r)
             if not defaults:
-                reasons += [f"runs {s}:{n}, which {r}" for s, n, r in _script_findings(root, wd, tokens)]
+                reasons += [f"runs {s}:{n}, which {r}" for s, n, r in _script_findings(root, wd, tokens, files)]
             text_line = " ".join(tokens)
             found += [Finding(CHECK, name, line, f"`{text_line[:110]}`: {r}", line_hash(CHECK, text_line)) for r in reasons]
     return found

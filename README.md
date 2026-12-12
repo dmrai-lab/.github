@@ -42,7 +42,21 @@ Each repository states its accepted cases in `.guards-allow` at its root, one pe
 path/to/module.py:3fa91c07d2 pre-existing, tracked in dmrai-lab/<repo>#<issue>
 ```
 
-The token after the colon is printed with every finding (`[allow: path:hash]`). It hashes the guard name and the line's text with whitespace collapsed, so an entry survives the line moving and lapses when the line changes. The reason is required. `python -m guards <check> <root> --record "<reason>"` appends every current finding (the one-time baseline of a repository). Add a new `.guards-allow` file to Git for the guards to apply it. Lines starting with `#` are comments.
+The token after the colon is printed with every finding (`[allow: path:hash]`). It hashes the guard name and the line's text with whitespace collapsed, so an entry survives the line moving and lapses when the line changes. The reason is required. `python -m guards <check> <root> --record "<reason>"` appends every current finding (the one-time accept-list of a repository). Add a new `.guards-allow` file to Git for the guards to apply it. Lines starting with `#` are comments.
+
+## The baseline of inherited findings
+
+A repository whose existing code already trips the guards states them once in `.guards-baseline` at its root, one `<check> <path>:<fingerprint>` per line, with the same fingerprint the allow-list prints (`[allow: path:hash]`):
+
+```
+hidden-defaults path/to/module.py:3fa91c07d2
+```
+
+`python -m guards baseline <root>` writes the file: it runs every check except `private-ids` (a leak is never baselined) and records the current findings, after the allow-list, so accepted cases are not written. Add the new `.guards-baseline` file to Git for the guards to apply it; like the allow-list, it is read only when tracked. Lines starting with `#` are comments.
+
+With a baseline in place, `guards all` (and each single check) splits its findings against it: a listed finding is *inherited*, any other is *new*. Only new findings print on stdout and only they set exit status 1; the per-check summary reads `guards: <check>: <n> new finding(s), <m> inherited in <t> s`. An entry whose finding is gone (the line was fixed or changed) is reported as `guards: baseline: stale entry dropped: <check> <path>:<fingerprint>` and dropped from the file, so the baseline shrinks on its own; `guards baseline` rewrites it from scratch. `private-ids` findings are never inherited.
+
+Measured on the largest of the scanned packages (its newest commit at the time of writing): the baseline holds 211 `hidden-defaults` + 21 `history-wording` entries (232 findings), and `guards all` with it prints `0 new finding(s), 211 inherited` and `0 new finding(s), 21 inherited` for those two checks and exits 0; one new hidden default planted on top prints exactly that finding with `1 new finding(s), 211 inherited` and exits 1.
 
 ## The quality floor
 

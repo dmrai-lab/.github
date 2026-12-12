@@ -1,25 +1,47 @@
-"""``python -m guards <check> <repo-root> [options]``; ``all`` runs every guard. Exit status 1 on any finding."""
+"""``python -m guards <check> <repo-root> [options]``; ``all`` runs every guard, ``baseline`` writes the
+``.guards-baseline`` file of the repository's inherited findings. Exit status 1 on any new finding (one that the
+baseline does not list)."""
 import argparse
 import sys
 import time
 
-from . import allow, ci_coverage, durations, hidden_defaults, history_words, private_ids
+from . import allow, baseline, ci_coverage, durations, hidden_defaults, history_words, private_ids
 
 CHECKS = {"private-ids": private_ids, "ci-coverage": ci_coverage,
           "test-durations": durations, "hidden-defaults": hidden_defaults, "history-wording": history_words}
 
 
-def run(name, root, src=(), workflows=ci_coverage.DEFAULT_WORKFLOWS, *, files=None):
+def _scan(name, root, src=(), workflows=ci_coverage.DEFAULT_WORKFLOWS, *, files=None):
+    """``(raw, found)``: the check's findings, and those left after the allow-list (plus ci-coverage's stale
+    allow entries)."""
     files = set(allow.tracked(root)) if files is None else files
-    found = CHECKS[name].check(root, src=src, workflows=workflows, files=files)
+    raw = CHECKS[name].check(root, src=src, workflows=workflows, files=files)
     allowed = allow.load(root) if allow.ALLOW_FILE in files else {}
-    left = [f for f in found if (f.path, f.key) not in allowed]
-    return left + ci_coverage.stale_entries(allowed, found) if name == "ci-coverage" else left
+    left = [f for f in raw if (f.path, f.key) not in allowed]
+    return raw, left + ci_coverage.stale_entries(allowed, raw) if name == "ci-coverage" else left
+
+
+def run(name, root, src=(), workflows=ci_coverage.DEFAULT_WORKFLOWS, *, files=None):
+    return _scan(name, root, src, workflows, files=files)[1]
+
+
+def _baseline(a):
+    """``guards baseline <root>``: write every current finding of every check except private-ids (a leak is
+    never baselined; the allow-list applies first, so accepted cases are not written)."""
+    files = set(allow.tracked(a.root))
+    found = []
+    for name in CHECKS:
+        if name == baseline.NEVER_BASELINED:
+            continue
+        found += _scan(name, a.root, a.src.split(), a.workflows.split(), files=files)[1]
+    n = baseline.write(a.root, found)
+    print(f"guards: baseline: {n} inherited finding(s) written to {baseline.BASELINE_FILE}", file=sys.stderr)
+    return 0
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="guards", description=__doc__)
-    ap.add_argument("check", choices=["all", *CHECKS])
+    ap.add_argument("check", choices=["all", "baseline", *CHECKS])
     ap.add_argument("root")
     ap.add_argument("--src", default="", help="space-separated package paths for the AST guards (default: detected)")
     ap.add_argument("--workflows", default=" ".join(ci_coverage.DEFAULT_WORKFLOWS),
@@ -30,6 +52,8 @@ def main(argv=None):
                          "any other value, and the default, keep it on")
     ap.add_argument("--record", metavar="REASON", help="append every finding to .guards-allow with this reason")
     a = ap.parse_args(argv)
+    if a.check == "baseline":
+        return _baseline(a)
     failed = 0
     files = None
     for name in (CHECKS if a.check == "all" else [a.check]):
@@ -39,15 +63,24 @@ def main(argv=None):
         t0 = time.perf_counter()
         if files is None:
             files = set(allow.tracked(a.root))
-        found = run(name, a.root, a.src.split(), a.workflows.split(), files=files)
+        raw, found = _scan(name, a.root, a.src.split(), a.workflows.split(), files=files)
         found = sorted(found)
-        if a.record and name != "private-ids":            # never baseline a leak
+        if a.record and name != "private-ids":            # never record a leak in the allow-list either
             print(f"guards: {name}: recorded {allow.record(found, a.root, a.record)} entries", file=sys.stderr)
             found = []
-        for f in found:
+        entries = set()
+        if not a.record and name != baseline.NEVER_BASELINED and baseline.BASELINE_FILE in files:
+            entries = baseline.load(a.root)
+        new, inherited, stale = baseline.split(name, found, entries, raw=raw)
+        for check, path, key in stale:
+            print(f"guards: baseline: stale entry dropped: {check} {path}:{key}", file=sys.stderr)
+        if stale:
+            baseline.drop(a.root, stale)
+        for f in new:
             print(f)
-        print(f"guards: {name}: {len(found)} finding(s) in {time.perf_counter() - t0:.2f} s", file=sys.stderr)
-        failed += bool(found)
+        print(f"guards: {name}: {len(new)} new finding(s), {len(inherited)} inherited "
+              f"in {time.perf_counter() - t0:.2f} s", file=sys.stderr)
+        failed += bool(new)
     return 1 if failed else 0
 
 

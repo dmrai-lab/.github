@@ -12,3 +12,8 @@ name = "quality: standard library only"
 kind = "third-party"
 from = "quality"
 allowed = []
+
+[accept]
+assertions = [
+    "tests/test_baseline.py::test_a_stale_entry_is_reported_and_dropped:fe95192ec1 the behaviour changed on review: 'guards all' now reports a stale baseline entry and never rewrites the file (only 'guards baseline' writes it); test_guards_all_reports_a_stale_entry_without_rewriting asserts the new behaviour, byte for byte",
+]

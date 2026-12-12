@@ -52,12 +52,33 @@ def test_a_changed_line_lapses_the_entry(tmp_path, capsys):
     assert "hidden-defaults: 1 new finding(s), 0 inherited" in out.err
 
 
-def test_a_stale_entry_is_reported_and_dropped(tmp_path, capsys):
+def test_guards_all_reports_a_stale_entry_without_rewriting(git_checkout, capsys):
+    root = git_checkout
+    _write(root, {"pkg/m.py": "a = x or 0.5\n"})
+    subprocess.run(["git", "add", "pkg/m.py"], cwd=root, check=True)
+    assert cli.main(["baseline", str(root)]) == 0
+    baseline_file = root / baseline.BASELINE_FILE
+    entry = baseline_file.read_text().strip()
+    assert entry.startswith("hidden-defaults pkg/m.py:")
+    baseline_file.write_text(f"# inherited findings\n{entry}\n")
+    subprocess.run(["git", "add", baseline.BASELINE_FILE], cwd=root, check=True)
+    original = baseline_file.read_bytes()
+    capsys.readouterr()
+
+    (root / "pkg/m.py").write_text("a = x\n")
+    assert cli.main(["all", str(root)]) == 0
+    assert baseline_file.read_bytes() == original
+    out = capsys.readouterr()
+    assert out.out == ""
+    assert f"guards: baseline: stale entry: {entry}" in out.err.splitlines()
+
+
+def test_guards_baseline_drops_a_stale_entry(tmp_path):
     _write(tmp_path, {"pkg/__init__.py": "", "pkg/m.py": "a = x or 0.5\n"})
     assert cli.main(["baseline", str(tmp_path)]) == 0
+    assert len(baseline.load(tmp_path)) == 1
     (tmp_path / "pkg/m.py").write_text("a = x\n")
-    assert cli.main(["all", str(tmp_path)]) == 0
-    assert "stale entry dropped: hidden-defaults pkg/m.py:" in capsys.readouterr().err
+    assert cli.main(["baseline", str(tmp_path)]) == 0
     assert baseline.load(tmp_path) == set()
 
 

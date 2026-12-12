@@ -53,11 +53,3 @@ def write(root, findings):
     with open(Path(root) / BASELINE_FILE, "w") as out:
         out.writelines(_lines(entries))
     return len(entries)
-
-
-def drop(root, stale):
-    """Remove the ``stale`` entries from the file, keeping the others; returns the remaining count."""
-    entries = load(root) - set(stale)
-    with open(Path(root) / BASELINE_FILE, "w") as out:
-        out.writelines(_lines(entries))
-    return len(entries)

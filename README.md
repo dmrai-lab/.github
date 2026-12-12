@@ -57,8 +57,20 @@ held to the better number. The package is `quality/` (standard library only).
 | mypy `--check-untyped-defs` on the packages (third-party imports not followed, nothing to install) | the total grows, or a new file has an error |
 | module-level import cycles | a cycle the base does not have, unless `[accept] cycles` lists it |
 | import contracts of `.quality.toml` (`forbidden`: at any depth; `third-party`, `layers`: module level) | a violation the base does not have |
+| test assertions in the changed test files (`tests/**`, `test_*.py`, `*_test.py`) | a check is inverted, removed with no replacement, its test deleted or newly skipped, unless `[accept] assertions` lists it |
 | duplicated lines (runs of 8 statement lines), bare numbers in comparisons (`PLR2004`, package code) | reported, never failing |
 | coverage of the repository's own test run (`.github/actions/coverage`) | the total is below `coverage_floor` |
+
+A test can be made to pass by weakening what it checks instead of fixing the code, so the assertions check
+(`quality/assertions.py`) reads each changed test file at the merge base and in the pull request and matches every
+function with its namesake on the other side by the AST (a file that does not parse is compared line by line, and the
+output says so). It flags a polarity flip (`not in`/`in`, `is not`/`is`, `!=`/`==`, `assert not X`/`assert X`, the
+unittest `assertNot…` pairs), an `assert`, `pytest.raises` or `pytest.fail` removed with no replacement in the same
+function, a deleted test function, and a new `skip`/`xfail` mark; an added or stricter check is never flagged. Each
+finding prints an accept key `<path>::<function>:<hash>` that hashes the checks' text, not their line numbers. A
+deliberate change is accepted by listing that key with the reason in `.quality.toml`, reviewed with the pull request:
+`[accept]` `assertions = ["tests/test_io.py::test_reads:3fa91c07d2 the reader accepts the empty file since format 2"]`.
+An entry without a reason is refused, and the run prints each accepted finding with its reason.
 
 Until `quality.ENFORCE_FROM` (2026-12-12) every worse case prints `would fail` and the job passes. The job writes
 `quality.json` (artifact `quality`: both measurements' totals, the findings, the head's detail) and one summary line,

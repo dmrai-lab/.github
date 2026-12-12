@@ -28,6 +28,9 @@
 
     [accept]
     cycles = [["pkg.a", "pkg.b"]]        # module-level cycles that are deliberate
+    assertions = [                       # weakened test checks that are deliberate: the printed key, then why
+        "tests/test_io.py::test_reads:3fa91c07d2 the reader accepts the empty file since format 2",
+    ]
 """
 import tomllib
 from pathlib import Path
@@ -62,10 +65,23 @@ def load(root):
             raise ConfigError(f"{NAME}: contract {c.get('name')!r}: kind must be one of {KINDS}")
         if "name" not in c:
             raise ConfigError(f"{NAME}: every contract needs a name")
+    accepted_assertions(cfg)                           # refused here, before anything is measured
     later = cfg.get("enforce_from")
     if later is not None and str(later) < ENFORCE_FROM:
         raise ConfigError(f"{NAME}: enforce_from {later} is before the shared {ENFORCE_FROM}")
     return cfg
+
+
+def accepted_assertions(cfg):
+    """``{key: reason}`` of ``[accept] assertions``: each entry is the accept key a finding of
+    :mod:`quality.assertions` prints, a space, and the reason. An entry without a reason is refused."""
+    out = {}
+    for entry in cfg.get("accept", {}).get("assertions", []):
+        key, _, reason = str(entry).strip().partition(" ")
+        if "::" not in key or not reason.strip():
+            raise ConfigError(f"{NAME}: [accept] assertions: expected '<path>::<scope>:<hash> <reason>', got {entry!r}")
+        out[key] = reason.strip()
+    return out
 
 
 def enforce_from(cfg):

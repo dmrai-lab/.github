@@ -40,6 +40,7 @@ BASE = {
     "pkg/low.py": "def double(x):\n    return 2 * x\n",
     "pkg/top.py": "from pkg.low import double\n\n\ndef quad(x):\n    return double(double(x))\n",
     "pkg/other.py": "def spare():\n    unused = 1\n    return 0\n",           # one F841 in the base
+    "tests/test_low.py": "from pkg.low import double\n\n\ndef test_double():\n    assert double(2) != 5\n",
 }
 
 
@@ -241,3 +242,30 @@ def test_digest_prints_the_summary_line(repo):
     r = subprocess.run([sys.executable, "-m", "quality", "digest", str(repo.parent / "quality.json")], cwd=ROOT,
                        capture_output=True, text=True, env=SEALED)
     assert r.returncode == 0 and r.stdout.startswith("repo: gate 1 (+0), mypy 0 (+0), module cycles 0 (+0)")
+
+
+FLIPPED = {"tests/test_low.py": BASE["tests/test_low.py"].replace("!= 5", "== 5")}
+
+
+def test_a_flipped_test_assertion_fails(repo):
+    plant(repo, FLIPPED)
+    assert_fails(repo, "assertions: tests/test_low.py:5: test_double: polarity flipped: `assert double(2) != 5` -> "
+                       "`assert double(2) == 5`  [accept: tests/test_low.py::test_double:")
+
+
+def test_an_accepted_assertion_change_passes_and_says_why(repo):
+    plant(repo, FLIPPED)
+    _, out, _ = run(repo, AFTER)
+    key = out.split("[accept: ")[1].split("]")[0]
+    plant(repo, {".quality.toml": CONFIG + f'\n[accept]\nassertions = ["{key} double(2) is 5 by the new rounding"]\n'})
+    code, out, rec = run(repo, AFTER)
+    assert code == 0 and "FAIL" not in out, out
+    assert "report: assertions accepted: tests/test_low.py:5: test_double:" in out
+    assert "(double(2) is 5 by the new rounding)" in out and rec["summary"].endswith("; ok")
+
+
+def test_an_assertion_accept_without_a_reason_is_refused(repo):
+    plant(repo, {**FLIPPED, ".quality.toml": CONFIG + '\n[accept]\nassertions = ["tests/test_low.py::test_double:0123456789"]\n'})
+    r = subprocess.run([sys.executable, "-m", "quality", "pr", str(repo), "--base", "main", "--out",
+                        str(repo.parent / "q.json"), "--summary", ""], cwd=ROOT, capture_output=True, text=True, env=SEALED)
+    assert r.returncode == 2 and "[accept] assertions: expected" in r.stderr

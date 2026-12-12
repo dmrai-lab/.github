@@ -73,9 +73,7 @@ def main(argv=None):
             entries = baseline.load(a.root)
         new, inherited, stale = baseline.split(name, found, entries, raw=raw)
         for check, path, key in stale:
-            print(f"guards: baseline: stale entry dropped: {check} {path}:{key}", file=sys.stderr)
-        if stale:
-            baseline.drop(a.root, stale)
+            print(f"guards: baseline: stale entry: {check} {path}:{key}", file=sys.stderr)
         for f in new:
             print(f)
         print(f"guards: {name}: {len(new)} new finding(s), {len(inherited)} inherited "

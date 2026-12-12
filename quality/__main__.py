@@ -17,7 +17,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import TOOLS, compare, config, coverage, measure
+from . import TOOLS, assertions, compare, config, coverage, measure
 
 
 def _git(root, *args):
@@ -62,6 +62,7 @@ def cmd_pr(a):
     renames = _renames(root, base_sha)
     added = set(head["files"]) - set(base["files"]) - set(renames)
     results = compare.compare(base, head, renames, added, cfg.get("accept", {}).get("cycles", ()))
+    results += compare.assertion_results(*assertions.check(root, base_sha, config.accepted_assertions(cfg)))
     first_day = config.enforce_from(cfg)
     today = _today(a.today)
     enforced = today >= first_day

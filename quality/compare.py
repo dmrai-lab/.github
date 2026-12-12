@@ -5,13 +5,15 @@
 - mypy (``--check-untyped-defs``): the package total may not grow, and a new file has no error.
 - imports: no module-level cycle that the base does not have (unless accepted in ``.quality.toml``), and no
   contract with a violation the base does not have.
+- assertions: no test check flipped, removed without replacement, deleted or newly skipped
+  (:mod:`quality.assertions`), unless accepted in ``.quality.toml``.
 """
 from collections import Counter
 from dataclasses import dataclass, field
 
 from .measure import totals
 
-GATED = ("ruff", "mypy", "imports")
+GATED = ("ruff", "mypy", "imports", "assertions")
 
 
 @dataclass
@@ -67,6 +69,14 @@ def compare(base, head, renames, added, accept_cycles=()):
             res.worse.append(f"{key} {tb[key]} -> {th[key]} (reported, not a gate)")
         out.append(res)
     return out
+
+
+def assertion_results(flagged, accepted, notes):
+    """The gated result of :func:`quality.assertions.check`, and the reported lines: each accepted finding with its
+    reason, and each file compared as text."""
+    return [Result("assertions", [str(f) for f in flagged]),
+            Result("assertions accepted", [f"{f} ({reason})" for f, reason in accepted]),
+            Result("assertions parse", list(notes))]
 
 
 def verdict(results, enforced):

@@ -16,7 +16,7 @@ NEVER_BASELINED = "private-ids"
 def load(root):
     """``{(check, path, fingerprint): count}`` from the baseline file; a malformed line is an error."""
     f = Path(root) / BASELINE_FILE
-    entries = Counter()
+    entries: Counter[tuple[str, str, str]] = Counter()
     if not f.exists():
         return entries
     for n, raw in enumerate(f.read_text().splitlines(), 1):

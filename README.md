@@ -46,17 +46,17 @@ The token after the colon is printed with every finding (`[allow: path:hash]`). 
 
 ## The baseline of inherited findings
 
-A repository whose existing code already trips the guards states them once in `.guards-baseline` at its root, one `<check> <path>:<fingerprint>` per line, with the same fingerprint the allow-list prints (`[allow: path:hash]`):
+A repository can record its inherited findings in `.guards-baseline` at its root. Each line has the form `<check> <path>:<fingerprint> <count>` and uses the same fingerprint the allow-list prints (`[allow: path:hash]`).
 
 ```
-hidden-defaults path/to/module.py:3fa91c07d2
+hidden-defaults path/to/module.py:3fa91c07d2 2
 ```
 
 `python -m guards baseline <root>` writes the file: it runs every check except `private-ids` (a leak is never baselined) and records the current findings, after the allow-list, so accepted cases are not written. Add the new `.guards-baseline` file to Git for the guards to apply it; like the allow-list, it is read only when tracked. Lines starting with `#` are comments.
 
-With a baseline in place, `guards all` (and each single check) splits its findings against it: a listed finding is *inherited*, any other is *new*. Only new findings print on stdout and only they set exit status 1; the per-check summary reads `guards: <check>: <n> new finding(s), <m> inherited in <t> s`. Checks leave the baseline file untouched and report each stale entry on stderr as `guards: baseline: stale entry: <check> <path>:<fingerprint>`. Run `guards baseline` to rewrite the file from current findings and remove stale entries. `private-ids` findings are never inherited.
+Each check inherits up to the recorded count for a matching fingerprint. Findings beyond that count and findings with no entry are new. Only new findings print on stdout and set exit status 1. The per-check summary reads `guards: <check>: <n> new finding(s), <m> inherited in <t> s`.
 
-Measured on the largest of the scanned packages (its newest commit at the time of writing): the baseline holds 211 `hidden-defaults` + 21 `history-wording` entries (232 findings), and `guards all` with it prints `0 new finding(s), 211 inherited` and `0 new finding(s), 21 inherited` for those two checks and exits 0; one new hidden default planted on top prints exactly that finding with `1 new finding(s), 211 inherited` and exits 1.
+When fewer occurrences remain than the baseline records, checks report the difference on stderr as `guards: baseline: stale surplus: <check> <path>:<fingerprint> <count>`. If all occurrences disappear, the label is `stale entry`. These reports leave the exit status and baseline file untouched. A legacy entry without a count covers one occurrence. Run `guards baseline` to rewrite the file with the current counts and remove stale entries.
 
 ## The quality floor
 

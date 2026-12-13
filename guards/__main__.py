@@ -1,6 +1,6 @@
 """``python -m guards <check> <repo-root> [options]``; ``all`` runs every guard, ``baseline`` writes the
-``.guards-baseline`` file of the repository's inherited findings. Exit status 1 on any new finding (one that the
-baseline does not list)."""
+``.guards-baseline`` file of the repository's inherited findings. Exit status 1 when a finding exceeds its
+baseline count or has no baseline entry."""
 import argparse
 import sys
 import time
@@ -68,12 +68,13 @@ def main(argv=None):
         if a.record and name != "private-ids":            # never record a leak in the allow-list either
             print(f"guards: {name}: recorded {allow.record(found, a.root, a.record)} entries", file=sys.stderr)
             found = []
-        entries = set()
+        entries = {}
         if not a.record and name != baseline.NEVER_BASELINED and baseline.BASELINE_FILE in files:
             entries = baseline.load(a.root)
         new, inherited, stale = baseline.split(name, found, entries, raw=raw)
-        for check, path, key in stale:
-            print(f"guards: baseline: stale entry: {check} {path}:{key}", file=sys.stderr)
+        for (check, path, key), surplus in stale:
+            label = "stale entry" if surplus == entries[(check, path, key)] else "stale surplus"
+            print(f"guards: baseline: {label}: {check} {path}:{key} {surplus}", file=sys.stderr)
         for f in new:
             print(f)
         print(f"guards: {name}: {len(new)} new finding(s), {len(inherited)} inherited "

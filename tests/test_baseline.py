@@ -34,6 +34,24 @@ def test_baseline_makes_only_a_new_finding_red(tmp_path, capsys):
     assert "hidden-defaults: 1 new finding(s), 1 inherited" in out.err
 
 
+def test_a_duplicate_of_an_inherited_line_is_new(git_checkout, capsys):
+    root = git_checkout
+    source = "pkg/m.py"
+    line = "value = options.get(key, 0)\n"
+    _write(root, {source: line})
+    subprocess.run(["git", "add", source], cwd=root, check=True)
+    assert cli.main(["baseline", str(root)]) == 0
+    subprocess.run(["git", "add", baseline.BASELINE_FILE], cwd=root, check=True)
+    capsys.readouterr()
+
+    (root / source).write_text(line * 2)
+    assert cli.main(["all", str(root)]) == 1
+    out = capsys.readouterr()
+    assert len(out.out.splitlines()) == 1
+    assert out.out.startswith(f"{source}:2: hidden-defaults:")
+    assert "hidden-defaults: 1 new finding(s), 1 inherited" in out.err
+
+
 def test_a_moved_line_keeps_its_fingerprint(tmp_path, capsys):
     _write(tmp_path, {"pkg/__init__.py": "", "pkg/m.py": "a = x or 0.5\n"})
     assert cli.main(["baseline", str(tmp_path)]) == 0
@@ -79,7 +97,46 @@ def test_guards_baseline_drops_a_stale_entry(tmp_path):
     assert len(baseline.load(tmp_path)) == 1
     (tmp_path / "pkg/m.py").write_text("a = x\n")
     assert cli.main(["baseline", str(tmp_path)]) == 0
-    assert baseline.load(tmp_path) == set()
+    assert baseline.load(tmp_path) == {}
+
+
+def test_guards_all_reports_stale_surplus_without_rewriting(git_checkout, capsys):
+    root = git_checkout
+    source = "pkg/m.py"
+    line = "a = x or 0.5\n"
+    _write(root, {source: line * 3})
+    subprocess.run(["git", "add", source], cwd=root, check=True)
+    assert cli.main(["baseline", str(root)]) == 0
+    baseline_file = root / baseline.BASELINE_FILE
+    subprocess.run(["git", "add", baseline.BASELINE_FILE], cwd=root, check=True)
+    original = baseline_file.read_bytes()
+    assert "3 inherited finding(s) written" in capsys.readouterr().err
+
+    (root / source).write_text(line * 2)
+    assert cli.main(["all", str(root)]) == 0
+    out = capsys.readouterr()
+    assert out.out == ""
+    assert "hidden-defaults: 0 new finding(s), 2 inherited" in out.err
+    first, second = cli.run("hidden-defaults", root)
+    assert first.key == second.key
+    entry = f"hidden-defaults {source}:{first.key}"
+    assert f"guards: baseline: stale surplus: {entry} 1" in out.err.splitlines()
+    assert baseline_file.read_bytes() == original == f"{entry} 3\n".encode()
+
+
+def test_legacy_baseline_loads_one_occurrence_and_is_rewritten(tmp_path):
+    source = "pkg/with spaces.py"
+    _write(tmp_path, {source: "a = x or 0.5\n"})
+    finding, = cli.run("hidden-defaults", tmp_path)
+    baseline_file = tmp_path / baseline.BASELINE_FILE
+    entry = f"hidden-defaults {source}:{finding.key}"
+    baseline_file.write_text(f"{entry}\n")
+
+    assert baseline.load(tmp_path) == {("hidden-defaults", source, finding.key): 1}
+    assert cli.main(["all", str(tmp_path)]) == 0
+    assert baseline_file.read_text() == f"{entry}\n"
+    assert cli.main(["baseline", str(tmp_path)]) == 0
+    assert baseline_file.read_text() == f"{entry} 1\n"
 
 
 def test_private_ids_is_never_baselined(tmp_path, monkeypatch, capsys):
@@ -129,7 +186,7 @@ def test_guards_baseline_does_not_write_allow_listed_cases(tmp_path):
     _write(tmp_path, {"pkg/__init__.py": "", "pkg/m.py": "a = x or 0.5\n"})
     assert cli.main(["hidden-defaults", str(tmp_path), "--record", "stated exception"]) == 0
     assert cli.main(["baseline", str(tmp_path)]) == 0
-    assert baseline.load(tmp_path) == set()
+    assert baseline.load(tmp_path) == {}
     assert cli.main(["all", str(tmp_path)]) == 0
 
 

@@ -10,6 +10,10 @@ name: Guards
 on:
   workflow_call:
     inputs:
+      check:
+        description: "Guard to run, or all"
+        type: string
+        default: all
       src:
         description: "Space-separated package paths for the AST guards (default: detected packages)"
         type: string
@@ -38,6 +42,8 @@ jobs:
       - name: Remove stale package checkouts
         run: rm -rf -- "$GITHUB_WORKSPACE/packages"
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/checkout@v4
         with:
           repository: dmrai-lab/.github
@@ -49,6 +55,9 @@ jobs:
           python-version: "3.12"
       - name: Run the guards
         env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
+          GUARDS_CHECK: ${{ inputs.check }}
           GUARDS_SRC: ${{ inputs.src }}
           GUARDS_WORKFLOWS: ${{ inputs.workflows }}
           # The calling repository's visibility, from the event the host delivered (not an input or a variable, so a
@@ -58,4 +67,8 @@ jobs:
         run: |
           visibility=public
           if [ "$GUARDS_REPO_PRIVATE" = "true" ]; then visibility=private; fi
-          PYTHONPATH=.guards-src python -m guards all . --src "$GUARDS_SRC" --workflows "$GUARDS_WORKFLOWS" --repo-visibility "$visibility"
+          base="${PR_BASE:-$BEFORE}"
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
+            base="$(git rev-parse --verify HEAD^ 2>/dev/null || true)"
+          fi
+          PYTHONPATH=.guards-src python -m guards "$GUARDS_CHECK" . --src "$GUARDS_SRC" --workflows "$GUARDS_WORKFLOWS" --repo-visibility "$visibility" --base "$base"

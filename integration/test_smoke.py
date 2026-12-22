@@ -136,19 +136,38 @@ def pack(tmp_path_factory):
 def test_the_reader_replays_the_pack_to_the_closed_form_along_its_axis(pack):
     import dmipy_replay as dr
     assert pack.n_walkers == N_WALKERS
-    along, across = pack.replay(dr.pgse([[0, 0, 1], [1, 0, 0]], DELTA, BIG_DELTA, bvalues=[B, B]))
+    read = pack.replay(dr.pgse([[0, 0, 1], [1, 0, 0]], DELTA, BIG_DELTA, bvalues=[B, B]))
+    along, across = read
     se = _free_se(B, N_WALKERS)
     assert along == pytest.approx(np.exp(-B * D), abs=Z_SE * se)           # free along the axis
     assert across - along > Z_SE * se                                      # restricted across it
+    own = getattr(read, "se", None)                                        # the automatic read's own error
+    if own is not None:
+        # the automatic read holds to the closed form within ITS OWN error, not a recomputed one
+        assert along == pytest.approx(np.exp(-B * D), abs=Z_SE * float(np.asarray(own).reshape(-1)[0]))
 
 
 def test_the_fit_replay_model_is_the_packs_replay_at_a_pose(pack):
+    import inspect
     from dmipy_fit.core.acquisition_scheme import AcquisitionScheme
     from dmipy_fit.signal_models.replay_models import MonteCarloReplay
+    from dmipy_replay.replay.replay import ReplayPack
     directions = np.array([[0.0, 0.0, 1.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]])
     scheme = AcquisitionScheme.from_pgse(np.array([0.0, B, B]), directions, DELTA, BIG_DELTA)
-    signal = MonteCarloReplay(pack)(scheme, mu=[0.0, 0.0])                 # the pack's axis along z
-    np.testing.assert_allclose(signal, pack.replay(scheme.sequence, tissue=None, tol=None), atol=2e-6)
+    takes_estimator = "estimator" in inspect.signature(ReplayPack.replay).parameters
+    # naive against naive, exactly (a reader without the keyword has only the plain mean)
+    naive = {"estimator": "naive"} if takes_estimator else {}
+    signal = MonteCarloReplay(pack, estimator="naive")(scheme, mu=[0.0, 0.0])
+    np.testing.assert_allclose(signal, pack.replay(scheme.sequence, tissue=None, tol=None, **naive), atol=2e-6)
+    # default against default, exactly, and the model states the estimator it used
+    model = MonteCarloReplay(pack)
+    signal = model(scheme, mu=[0.0, 0.0])                 # the pack's axis along z
+    default = pack.replay(scheme.sequence, tissue=None, tol=None)
+    np.testing.assert_allclose(signal, default, atol=2e-6)
+    if takes_estimator:
+        assert model.last_estimator == default.estimator
+    else:
+        assert model.last_estimator == "naive"
     assert signal[2] > signal[1]
 
 

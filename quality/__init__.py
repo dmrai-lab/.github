@@ -15,6 +15,9 @@ TOOLS = {"ruff": "0.17.6", "mypy": "2.4.1"}
 """The pinned versions the workflow installs (``python -m quality tools``). Base and head are measured by the same
 versions in one job, so a version bump moves both sides alike and never turns a pull request red."""
 
+TYPES = {"numpy": "2.5.5"}
+"""Installed beside the tools for its types alone: without it mypy takes every array for ``Any`` and misses their errors."""
+
 GATE_RULES = ("F", "E9", "PLE", "B006", "B017", "B018", "B023", "B904", "BLE001")
 """The ruff rules a pull request is held to: pyflakes, syntax errors, pylint errors, and the bugbear rules that mark
 a likely wrong value or a swallowed error. Style rules are not in the gate."""

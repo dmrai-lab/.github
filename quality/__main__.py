@@ -17,7 +17,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import TOOLS, assertions, compare, config, coverage, measure
+from . import TOOLS, TYPES, assertions, compare, config, coverage, measure
 
 
 def _git(root, *args):
@@ -121,7 +121,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     try:
         if a.cmd == "tools":
-            print(" ".join(f"{k}=={v}" for k, v in TOOLS.items()))
+            print(" ".join(f"{k}=={v}" for k, v in (TOOLS | TYPES).items()))
             return 0
         if a.cmd == "pr":
             return cmd_pr(a)

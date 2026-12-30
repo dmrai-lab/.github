@@ -269,3 +269,13 @@ def test_an_assertion_accept_without_a_reason_is_refused(repo):
     r = subprocess.run([sys.executable, "-m", "quality", "pr", str(repo), "--base", "main", "--out",
                         str(repo.parent / "q.json"), "--summary", ""], cwd=ROOT, capture_output=True, text=True, env=SEALED)
     assert r.returncode == 2 and "[accept] assertions: expected" in r.stderr
+
+
+def test_mypy_sees_the_types_of_arrays(tmp_path):
+    """An error that only numpy's own types show is counted: a machine that lacks numpy would call this file clean."""
+    from quality import measure
+
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "__init__.py").write_text("import numpy as np\n\n\ndef f() -> str:\n    return np.zeros(3).shape\n")
+    assert measure.mypy(tmp_path, ["pkg"]) == {"pkg/__init__.py": 1}

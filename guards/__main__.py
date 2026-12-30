@@ -2,13 +2,15 @@
 ``.guards-baseline`` file of the repository's inherited findings. Exit status 1 when a finding exceeds its
 baseline count or has no baseline entry."""
 import argparse
+import subprocess
 import sys
 import time
 
-from . import allow, baseline, ci_coverage, durations, hidden_defaults, history_words, private_ids
+from . import allow, baseline, ci_coverage, durations, hidden_defaults, history_words, private_ids, vocabulary
 
 CHECKS = {"private-ids": private_ids, "ci-coverage": ci_coverage,
-          "test-durations": durations, "hidden-defaults": hidden_defaults, "history-wording": history_words}
+          "test-durations": durations, "hidden-defaults": hidden_defaults, "history-wording": history_words,
+          "vocabulary": vocabulary}
 
 
 def _scan(name, root, src=(), workflows=ci_coverage.DEFAULT_WORKFLOWS, *, files=None):
@@ -16,6 +18,8 @@ def _scan(name, root, src=(), workflows=ci_coverage.DEFAULT_WORKFLOWS, *, files=
     allow entries)."""
     files = set(allow.tracked(root)) if files is None else files
     raw = CHECKS[name].check(root, src=src, workflows=workflows, files=files)
+    if name == vocabulary.CHECK:
+        return raw, raw
     allowed = allow.load(root) if allow.ALLOW_FILE in files else {}
     left = [f for f in raw if (f.path, f.key) not in allowed]
     return raw, left + ci_coverage.stale_entries(allowed, raw) if name == "ci-coverage" else left
@@ -51,7 +55,11 @@ def main(argv=None):
                          "private-ids guard off (it exists so that a public repository never names private work); "
                          "any other value, and the default, keep it on")
     ap.add_argument("--record", metavar="REASON", help="append every finding to .guards-allow with this reason")
+    ap.add_argument("--base", default="", metavar="REF",
+                    help="compare vocabulary baseline counts with the merge base of REF and HEAD")
     a = ap.parse_args(argv)
+    if a.check == vocabulary.CHECK and a.record:
+        ap.error("vocabulary senses belong in the tracked policy")
     if a.check == "baseline":
         return _baseline(a)
     failed = 0
@@ -63,14 +71,23 @@ def main(argv=None):
         t0 = time.perf_counter()
         if files is None:
             files = set(allow.tracked(a.root))
-        raw, found = _scan(name, a.root, a.src.split(), a.workflows.split(), files=files)
+        entries = {}
+        if name == vocabulary.CHECK or (not a.record and name != baseline.NEVER_BASELINED):
+            if baseline.BASELINE_FILE in files:
+                entries = baseline.load(a.root)
+        try:
+            raw, found = _scan(name, a.root, a.src.split(), a.workflows.split(), files=files)
+            if name == vocabulary.CHECK:
+                found = found + vocabulary.ratchet(a.root, a.base, files, entries)
+        except (ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
+            if name != vocabulary.CHECK:
+                raise
+            print(f"guards: vocabulary: {error}", file=sys.stderr)
+            return 2
         found = sorted(found)
-        if a.record and name != "private-ids":            # never record a leak in the allow-list either
+        if a.record and name not in ("private-ids", vocabulary.CHECK):            # never record a leak in the allow-list either
             print(f"guards: {name}: recorded {allow.record(found, a.root, a.record)} entries", file=sys.stderr)
             found = []
-        entries = {}
-        if not a.record and name != baseline.NEVER_BASELINED and baseline.BASELINE_FILE in files:
-            entries = baseline.load(a.root)
         new, inherited, stale = baseline.split(name, found, entries, raw=raw)
         for (check, path, key), surplus in stale:
             label = "stale entry" if surplus == entries[(check, path, key)] else "stale surplus"

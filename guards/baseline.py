@@ -16,10 +16,13 @@ NEVER_BASELINED = "private-ids"
 def load(root):
     """``{(check, path, fingerprint): count}`` from the baseline file; a malformed line is an error."""
     f = Path(root) / BASELINE_FILE
+    return parse(f.read_text()) if f.exists() else Counter()
+
+
+def parse(text: str) -> Counter[tuple[str, str, str]]:
+    """Read the baseline format from either a checkout or a Git blob."""
     entries: Counter[tuple[str, str, str]] = Counter()
-    if not f.exists():
-        return entries
-    for n, raw in enumerate(f.read_text().splitlines(), 1):
+    for n, raw in enumerate(text.splitlines(), 1):
         if not raw.strip() or raw.lstrip().startswith("#"):
             continue
         check, _, head = raw.strip().partition(" ")

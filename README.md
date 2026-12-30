@@ -58,6 +58,25 @@ Each check inherits up to the recorded count for a matching fingerprint. Finding
 
 When fewer occurrences remain than the baseline records, checks report the difference on stderr as `guards: baseline: stale surplus: <check> <path>:<fingerprint> <count>`. If all occurrences disappear, the label is `stale entry`. These reports leave the exit status and baseline file untouched. A legacy entry without a count covers one occurrence. Run `guards baseline` to rewrite the file with the current counts and remove stale entries.
 
+## Repository vocabulary
+
+A tracked `.guards-vocabulary.toml` opts a repository into the `vocabulary` check. For example:
+
+```toml
+patterns = ['(?i)obsolete']
+
+[[allow]]
+location = "docs/reference.md:12"
+fingerprint = "0123456789"
+reason = "Title of a cited work"
+```
+
+Patterns use Python regular expressions. The guard counts one hit per LF-delimited line of tracked file contents, including binary files. It excludes symlinks, the policy, and `.guards-baseline`. Use the fingerprint printed with a finding to record an allowed sense. Its line number and fingerprint must both match. A stale allowed sense fails the check. The general `.guards-allow` file does not exempt vocabulary findings.
+
+Run `python -m guards vocabulary . --base <target-ref>` to check the tree and compare its vocabulary baseline with the merge base of the target and HEAD. Each entry can keep or lower its count. The first adoption can record lines present in the merge base. For a Git-detected rename, move the affected baseline entries to the destination path and keep or lower their counts. Copies do not inherit counts.
+
+The reusable workflow supplies the pull request target SHA or the push's before SHA. For a first push it uses HEAD's parent if available. A scan without `--base`, such as in a fresh shallow clone, still checks findings, allowed senses, and stale counts against the tracked files. It skips the historical comparison. An explicitly supplied base without a resolvable merge base fails.
+
 ## The quality floor
 
 `quality.yml` holds a pull request to the numbers of its merge base: it may not make them worse. One job measures the
